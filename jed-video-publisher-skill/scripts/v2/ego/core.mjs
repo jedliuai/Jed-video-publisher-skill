@@ -337,9 +337,16 @@ async function emitObservation(observation) {
   payload.gates.safety = guard.armed === true && guard.blockedAttempts === 0
     ? okGate(safetyEvidence)
     : failedGate(safetyEvidence);
-  if (['verify', 'inspect'].includes(phase) && !payload.blocker &&
-      handoffGates.every(name => payload.gates[name]?.ok === true)) {
+  const video = payload.gates.video?.evidence;
+  const pending = typeof earlyHandoff !== 'undefined' && earlyHandoff &&
+    ['prefill','verify','inspect'].includes(phase) && !payload.blocker &&
+    payload.gates.video?.ok === false && video?.uploading === true &&
+    !video.failed && !video.resumeDialog && !video.restoreBanner &&
+    handoffGates.every(name => ['video','finalButton'].includes(name) || payload.gates[name]?.ok === true);
+  if (pending || (['verify', 'inspect'].includes(phase) && !payload.blocker &&
+      handoffGates.every(name => payload.gates[name]?.ok === true))) {
     const shown = await offerManualHandoff().catch(() => false);
+    if (shown === true && pending) payload.manualUploadHandoff = true;
     if (shown !== true) payload.gates.safety = failedGate({ ...safetyEvidence, handoffUnavailable: true });
   }
   delete payload.ready;

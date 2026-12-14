@@ -77,6 +77,7 @@ async function inspectDouyin() {
     const uploadFailed = /上传失败|网络错误|重新上传失败/.test(text)
     const loginRequired = /扫码登录|请登录|登录后|安全验证|验证码/.test(text) && !/创作中心|内容管理/.test(text)
     const resumeDialog = /你还有上次未发布的视频|是否继续编辑/.test(text)
+    const aiSelected = [...document.querySelectorAll('[class*="selectBox-"]')].some(el=>visible(el) && compact(el.innerText).includes('内容由AI生成'))
     const identityEmpty = !title && !editorText
     const knownMisroutedInput = title === String(expectedTitle + expectedDescription).slice(0, 30)
     const identityMatches = title === expectedTitle || editorText.includes(expectedProse) || identityEmpty || knownMisroutedInput
@@ -105,7 +106,7 @@ async function inspectDouyin() {
     const dialogs=[...document.querySelectorAll('[role="dialog"],.semi-modal,[class*="modal-mask"],[class*="dialog-mask"]')]
       .map(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {text:compact(el.innerText||el.textContent||'').slice(0,500),cls:String(el.className||''),w:r.width,h:r.height,display:s.display,visibility:s.visibility,opacity:s.opacity}})
       .filter(item=>item.w>20&&item.h>20&&item.display!=='none'&&item.visibility!=='hidden'&&!/animate-hide|leave-active/.test(item.cls))
-    return {text:text.slice(0,2800),uploadSize:text.match(/已上传\s*[:：]\s*\d+(?:\.\d+)?\s*[KMGT]?B\s*\/\s*\d+/i)?.[0],title,editorText,prose,selected,plainResidue,duplicates,unexpected,tokenCounts,uploadSucceeded,uploading,uploadFailed,loginRequired,resumeDialog,identityMatches,identityEmpty,knownMisroutedInput,syncOn,syncFound:Boolean(sync),syncRadiosFound:syncRadios.length>0,publishSettingsVisible,noSyncChecked,simultaneousChecked,topicControlReady,earlyMutationReady,titleInputReady:visible(titleInput),editorReady:visible(editor),settingsReady:syncRadios.length>0||publishSettingsVisible,coverUrls,dialogs}
+    return {text:text.slice(0,2800),aiSelected,uploadSize:text.match(/已上传\s*[:：]\s*\d+(?:\.\d+)?\s*[KMGT]?B\s*\/\s*\d+/i)?.[0],title,editorText,prose,selected,plainResidue,duplicates,unexpected,tokenCounts,uploadSucceeded,uploading,uploadFailed,loginRequired,resumeDialog,identityMatches,identityEmpty,knownMisroutedInput,syncOn,syncFound:Boolean(sync),syncRadiosFound:syncRadios.length>0,publishSettingsVisible,noSyncChecked,simultaneousChecked,topicControlReady,earlyMutationReady,titleInputReady:visible(titleInput),editorReady:visible(editor),settingsReady:syncRadios.length>0||publishSettingsVisible,coverUrls,dialogs}
   })(${JSON.stringify(douyinTitle)}, ${JSON.stringify(douyinDescription)}, ${JSON.stringify(douyinTopics)})`);
   const buttons = await inspectFinalButtons(/^发布$/);
   const finalButton = buttons.find(button=>button.buttonish) || buttons[0] || null;
@@ -124,7 +125,7 @@ async function inspectDouyin() {
       title: state.title===douyinTitle ? okGate({expected:douyinTitle,actual:state.title}) : failedGate({expected:douyinTitle,actual:state.title}),
       description: state.prose===compactText(douyinDescription) ? okGate({expected:douyinDescription,actual:state.prose}) : failedGate({expected:douyinDescription,actual:state.prose,editorText:state.editorText}),
       tags: state.selected.length===douyinTopics.length&&!state.plainResidue.length&&!state.duplicates.length&&!state.unexpected.length ? okGate({requested:douyinTopics,selected:state.selected,tokenCounts:state.tokenCounts}) : failedGate({requested:douyinTopics,selected:state.selected,plainResidue:state.plainResidue,duplicates:state.duplicates,unexpected:state.unexpected,tokenCounts:state.tokenCounts,editorText:state.editorText}),
-      settings: (state.noSyncChecked||(!state.syncRadiosFound&&state.publishSettingsVisible))&&!state.syncOn&&!state.simultaneousChecked ? okGate({simultaneousPublish:false,toutiaoSync:false,syncControlsAbsent:!state.syncRadiosFound}) : failedGate({simultaneousPublish:state.simultaneousChecked,noSyncChecked:state.noSyncChecked,toutiaoSync:state.syncOn,syncFound:state.syncFound}),
+      settings: (!douyinDeclareAI || state.aiSelected) && (state.noSyncChecked||(!state.syncRadiosFound&&state.publishSettingsVisible))&&!state.syncOn&&!state.simultaneousChecked ? okGate({aiSelected:state.aiSelected,simultaneousPublish:false,toutiaoSync:false,syncControlsAbsent:!state.syncRadiosFound}) : failedGate({aiSelected:state.aiSelected,simultaneousPublish:state.simultaneousChecked,noSyncChecked:state.noSyncChecked,toutiaoSync:state.syncOn,syncFound:state.syncFound}),
       cover: coverReceiptOk||defaultCoverOk ? okGate({custom:douyinCustomCover,urls:state.coverUrls,receipt}) : failedGate({custom:douyinCustomCover,urls:state.coverUrls,receipt,reason:douyinCustomCover&&!receipt?'custom cover receipt missing':'cover not verified'}),
       noBlockingDialog: state.dialogs.length===0 ? okGate({active:[]}) : failedGate({active:state.dialogs}),
       finalButton: finalButton&&!finalButton.disabled ? okGate(finalButton) : failedGate({buttons}),
@@ -509,6 +510,30 @@ async function repairDelayedDouyinCoverReceipt(){
   return {ok:true,receipt,reason:'repaired delayed landscape card after both real slot uploads'};
 }
 
+async function declareDouyinAI() {
+  for(const step of ['open','choose','confirm']) {
+    const point=await js(String.raw`((step)=>{
+      const visible=e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;
+      const dialog=[...document.querySelectorAll('.semi-modal-content')].find(el=>visible(el)&&el.innerText.includes('对作品内容添加声明'));
+      const candidates=step==='open'?[...document.querySelectorAll('[class*="selectBox-"]')]:
+        [...(dialog?.querySelectorAll(step==='choose'?'.semi-radio-addon':'button')||[])];
+      const text={open:'请选择自主声明',choose:'内容由AI生成',confirm:'确定'}[step];
+      const exact=candidates.filter(el=>visible(el)&&el.innerText.trim()===text&&!el.disabled);
+      if(exact.length!==1)return null;
+      const el=exact[0];
+      if(step==='confirm'&&dialog.querySelector('.semi-radio-checked')?.innerText.trim()!=='内容由AI生成')return null;
+      el.scrollIntoView({block:'center'});
+      const r=el.getBoundingClientRect();
+      return [r.x+r.width/2,r.y+r.height/2];
+    })(${JSON.stringify(step)})`);
+    if(!point)return {ok:false,reason:'请本人检查抖音 AI 声明 '+step};
+    await click(point,{label:'抖音 AI 内容声明 '+step});
+    await wait(1);
+  }
+  const after=await inspectDouyin();
+  return {ok:after.gates.settings.evidence?.aiSelected===true,reason:'请核对 AI 内容声明是否生效'};
+}
+
 async function ensureDouyinMetadata(before) {
   const actions = {};
   if (!before.gates.title.ok) {
@@ -539,6 +564,10 @@ async function ensureDouyinMetadata(before) {
       if (!added.ok) return { ok:false,actions,blocker:typedBlocker('ACTION_FAILED', added.reason, { evidence: added }) };
     }
   }
+  if(douyinDeclareAI && !before.gates.settings.evidence?.aiSelected) {
+    actions.ai=await declareDouyinAI();
+    if(!actions.ai.ok)return {ok:false,actions,blocker:typedBlocker('STATE_AMBIGUOUS',actions.ai.reason,{requiresUser:true})};
+  }
   actions.settings = await turnOffDouyinSync();
   if (!actions.settings.ok) return { ok:false,actions,blocker:typedBlocker('SELECTOR_DRIFT', actions.settings.reason) };
   return { ok:true,actions };
@@ -551,21 +580,24 @@ async function prefillDouyin() {
   if(!before.gates.video.ok&&!(before.gates.video.evidence?.uploading===true&&early.ready===true)){
     return {...before,blocker:typedBlocker('STATE_AMBIGUOUS','抖音上传中的编辑区尚未满足提前填写条件',{retryable:true,evidence:{video:before.gates.video.evidence,early}})};
   }
+  if(earlyHandoff && !before.gates.video.ok && before.gates.authenticated.ok &&
+      before.gates.noBlockingDialog.ok && !before.gates.video.evidence.failed)
+    return await mutateDouyin(before);
   const metadata=await ensureDouyinMetadata(before);
   if(!metadata.ok)return {...(await inspectDouyin()),actions:metadata.actions,blocker:metadata.blocker};
   const after=await inspectDouyin();
   return {...after,actions:{...metadata.actions,prefill:{completedDuringUpload:after.gates.video.evidence?.uploading===true}}};
 }
 
-async function mutateDouyin() {
-  const before = await inspectDouyin();
-  if (!before.gates.video.ok) return { ...before, blocker: typedBlocker('STATE_AMBIGUOUS', '抖音没有可修复的已上传视频') };
+async function mutateDouyin(early=null) {
+  const before = early || await inspectDouyin();
+  if (!early && !before.gates.video.ok) return { ...before, blocker: typedBlocker('STATE_AMBIGUOUS', '抖音没有可修复的已上传视频') };
   const metadata=await ensureDouyinMetadata(before);
   if(!metadata.ok)return {...(await inspectDouyin()),actions:metadata.actions,blocker:metadata.blocker};
   const actions = metadata.actions;
 
   const receipts = {};
-  if (douyinCustomCover) {
+  if (douyinCustomCover && !before.gates.cover.ok) {
     const repaired = await repairDelayedDouyinCoverReceipt();
     if (repaired.ok) {
       actions.coverReceiptRepair = { ok: true, reason: repaired.reason };

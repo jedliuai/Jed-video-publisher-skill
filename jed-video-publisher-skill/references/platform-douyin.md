@@ -46,6 +46,10 @@ Count only committed `[data-mention="#"]` or `[data-mention="activity"]` nodes a
 
 The description may truthfully contain a requested topic word such as `HTML` or `Vercel`. To detect plain topic residue, first remove committed entity nodes and the exact expected description prefix, then inspect only the remaining tail. Do not reject a correct description merely because its prose contains a topic word. An activity entity may render without a literal `#`; `data-mention="activity"` plus the exact visible entity label is valid page evidence.
 
+## Creator declaration
+
+Only enable VIDEO_PUBLISHER_DOUYIN_AI=1 for a confirmed AI declaration. Choose the exact radio in the declaration dialog, check its selected state before confirming, then verify the value on the main form. Stop if the form already has a different declaration.
+
 ## Account Setting
 
 Select `不同时发布` for the simultaneous-publication setting unless the package explicitly authorizes cross-posting. Verify the selected radio state; do not infer it from a nearby Toutiao label.

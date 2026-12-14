@@ -394,12 +394,16 @@ async function prefillBilibili(){
   }
   const metadata=await ensureBilibiliEarlyMetadata(before);
   if(!metadata.ok)return {...metadata.current,actions:metadata.actions,blocker:metadata.blocker};
+  if(earlyHandoff && uploading && metadata.current.gates.video.evidence?.uploading===true &&
+      !metadata.current.gates.video.evidence.failed && metadata.current.gates.noBlockingDialog.ok &&
+      metadata.current.gates.authenticated.ok && metadata.current.gates.draftIdentity.ok)
+    return await mutateBilibili(metadata.current);
   return {...metadata.current,actions:{...metadata.actions,prefill:{completedDuringUpload:uploading}}};
 }
 
-async function mutateBilibili(){
-  const before=await inspectBilibili();
-  if(!before.gates.video.ok)return {...before,blocker:typedBlocker('STATE_AMBIGUOUS','B站没有可修复的已上传视频')};
+async function mutateBilibili(early=null){
+  const before=early||await inspectBilibili();
+  if(!early&&!before.gates.video.ok)return {...before,blocker:typedBlocker('STATE_AMBIGUOUS','B站没有可修复的已上传视频')};
   const actions={};
   const mutationBlockers=[];
   if(!before.gates.title.ok)actions.title=await setNativeInputValue('input[placeholder*="稿件标题"]',bilibiliTitle);

@@ -1,5 +1,8 @@
 # Ego Lite Workflow
 
+Keep the original tab open and release it to the user once uploading_manual is verified. Do not poll after handoff. uploading_manual 表示只剩传输和最终人工操作，ready 仍为 false。未核实封面、声明等必要项目时不能提前交接。
+
+
 Use Ego Lite for every creator-platform browser action. The production orchestrator owns task-space creation and reuse; use the mechanics below only for adapter work or diagnosis after a runner blocker.
 
 ## Contents

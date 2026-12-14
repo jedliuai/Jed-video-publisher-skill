@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 import {parsePublisherArgs} from '../lib/cli-args.mjs';
-import {PLATFORMS,requiredGates} from '../lib/model.mjs';
+import {isUserControl} from '../lib/ego-output.mjs';
+import {PLATFORMS,requiredGates,evaluateObservation,classifyVerdict} from '../lib/model.mjs';
 import {CONFIG_PLATFORMS} from '../../lib/config.mjs';
 import {validateCommonPackage,validateWechatChannelsPackage} from '../../lib/content-package.mjs';
 const source = path => fs.readFileSync(new URL(path,import.meta.url),'utf8');
@@ -25,7 +26,7 @@ test('only explicitly selected supported platforms can run',()=>{
     assert.throws(()=>args(...bad));
 });
 
-function handoff(platform, label) {
+function handoff(platform, label, earlyHandoff=false) {
   const listeners=[];
   let button;
   class Element {
@@ -42,7 +43,7 @@ function handoff(platform, label) {
     body:{appendChild(el){button=el;el.isConnected=true;}}
   };
   const page=vm.createContext({window:{},Element,document,setTimeout:fn=>fn()});
-  const ctx=vm.createContext({platform,phase:'verify',taskName:'test',cliLog:()=>{},
+  const ctx=vm.createContext({platform,earlyHandoff,phase:'verify',taskName:'test',cliLog:()=>{},
     js:code=>Promise.resolve(vm.runInContext(code,page)),handoffGates:requiredGates(platform)});
   vm.runInContext(core,ctx);
   function event(target,isTrusted){
@@ -53,6 +54,9 @@ function handoff(platform, label) {
   }
   return {arm:()=>ctx.armFinalPublishGuard(), verify:(ok=true)=>ctx.emitObservation({gates:Object.fromEntries(
     requiredGates(platform).map(name=>[name,{ok:ok||name!=='video'}]))}),
+    upload:(missing='',flags={})=>ctx.emitObservation({gates:Object.fromEntries(
+      requiredGates(platform).map(name=>[name,name==='video'?{ok:false,evidence:{uploading:true,...flags}}:
+        {ok:name!==missing&&name!=='finalButton'}]))}),
     offered:()=>!!button, take:trusted=>event(button,trusted),
     blocked:()=>event(Object.assign(new Element(),{innerText:label}),true)};
 }
@@ -143,4 +147,32 @@ test('Douyin counts only real upload progress and bounds the wait',()=>{
   const bounded=ctx.douyinUploadWindow(()=>minutes*60000);
   for(;minutes<=360;minutes++) bounded.observe({uploading:true,uploadedBytes:minutes});
   assert.equal(bounded.active(),false);
+});
+
+test('user ownership and ended tasks are not a transient connection error',()=>{
+  const stack='x'.repeat(2500);
+  for(const message of ['Control of this task space is with the user','This task space is no longer assigned to the agent','browser permission prompt'])
+    assert.equal(isUserControl(message+stack),true);
+  assert.equal(isUserControl('browser disconnected'),false);
+});
+
+for(const platform of four) test(platform+' can hand off transfer without claiming READY',async()=>{
+  for(const [enabled,missing,flags,expected] of [
+    [true,'',{},true],[false,'',{},false],[true,'cover',{},false],[true,'draftIdentity',{},false],
+    [true,'',{failed:true},false],[true,'',{resumeDialog:true},false],[true,'noBlockingDialog',{},false]
+  ]){
+    const h=handoff(platform,'发布',enabled);
+    await h.arm();
+    const observation=await h.upload(missing,flags);
+    const verdict=evaluateObservation(observation);
+    assert.equal(verdict.ready,false);
+    assert.equal(h.offered(),expected);
+    assert.equal(classifyVerdict(verdict)==='uploading_manual',expected);
+    if(expected){
+      assert.equal(verdict.blocker,null);
+      assert.equal(h.blocked(),true);
+      assert.equal(h.take(true),true);
+      assert.equal(h.blocked(),false);
+    }
+  }
 });

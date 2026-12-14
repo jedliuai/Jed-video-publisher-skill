@@ -798,12 +798,14 @@ async function main() {
 
   const complete = args.platforms.every(platform => state.platforms[platform].verdict?.ready === true);
   const allReady = Object.values(state.platforms).every(item => item.verdict?.ready === true);
-  state.status = userControl ? "paused_user" : allReady ? "ready" : "blocked";
+  const handedOff = !userControl && !inputChannelBroken && !complete &&
+    args.platforms.every(platform => ["ready","uploading_manual"].includes(state.platforms[platform].status));
+  state.status = userControl ? "paused_user" : allReady ? "ready" : handedOff ? "uploading_manual" : "blocked";
   const plan = await maybeCleanupSpaces(args, state, { complete, userControl, inputChannelBroken, incomingInProgress });
   await persistKeepSpace(store, state, args, plan?.closeCurrent === true);
   await store.close();
   console.log(JSON.stringify(summary(state, args.platforms, store.statePath), null, 2));
-  if (!complete) process.exitCode = 10;
+  if (!complete && !handedOff) process.exitCode = 10;
 }
 
 async function maybeCleanupSpaces(args, state, { complete, userControl, inputChannelBroken = false, incomingInProgress = false }) {

@@ -10,7 +10,7 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.dirname(DIR);
 process.env.VIDEO_PUBLISHER_V2_LOCK_ROOT = path.join(os.tmpdir(), `video-publisher-publisher-test-locks-${process.pid}`);
 
-for (const loginRequired of [false, true]) test(`all four platforms run through Windows-compatible orchestration (${loginRequired ? 'login boundary' : 'mock READY'})`, async () => {
+for (const [loginRequired,manual] of [[false,false],[true,false],[false,true]]) test(`all four platforms run through Windows-compatible orchestration (${loginRequired ? 'login boundary' : manual ? 'manual transfer' : 'mock READY'})`, async () => {
   const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'video-publisher-four-platforms-'));
   try {
     const platforms = ['douyin', 'bilibili', 'wechat_channels', 'youtube'];
@@ -37,17 +37,22 @@ for (const loginRequired of [false, true]) test(`all four platforms run through 
     const result = await run(process.execPath, [path.join(V2_DIR, 'publisher.mjs'), '--package', packagePath,
       '--platforms', platforms.join(','), '--job-id', 'all-four', '--state-root', root, '--no-cleanup-stale-spaces'], {
       env: { VIDEO_PUBLISHER_CONFIG: configPath, VIDEO_PUBLISHER_V2_RUNNER: path.join(DIR, 'mock-runner.mjs'),
-        VIDEO_PUBLISHER_V2_MOCK_LOG: log, VIDEO_PUBLISHER_V2_MOCK_BLOCKERS: JSON.stringify(blockers) },
+        VIDEO_PUBLISHER_V2_MOCK_HANDOFF: manual ? "1" : "0", VIDEO_PUBLISHER_V2_MOCK_LOG: log, VIDEO_PUBLISHER_V2_MOCK_BLOCKERS: JSON.stringify(blockers) },
     });
     assert.equal(result.code, loginRequired ? 10 : 0, result.stderr);
     const summary = JSON.parse(result.stdout);
-    assert.equal(summary.ready, !loginRequired);
+    assert.equal(summary.ready, !loginRequired && !manual);
     const events = (await fs.promises.readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
     for (const platform of platforms) {
-      assert.equal(summary.platforms[platform].ready, !loginRequired);
+      assert.equal(summary.platforms[platform].ready, !loginRequired && !manual);
       assert.equal(summary.platforms[platform].blocker?.code || null, loginRequired ? 'AUTH_REQUIRED' : null);
       const phases = events.filter(event => event.platform === platform && event.event === 'start').map(event => event.phase);
       if (loginRequired) assert.deepEqual(phases, ['inspect']);
+      else if (manual) {
+        assert.equal(summary.status, 'uploading_manual');
+        assert.equal(summary.platforms[platform].status, 'uploading_manual');
+        assert.deepEqual(phases,['inspect','upload_start','prefill']);
+      }
       else for (const phase of ['inspect', 'upload_start', 'upload', 'mutate', 'verify']) assert.ok(phases.includes(phase), `${platform}:${phase}`);
     }
   } finally { await fs.promises.rm(root, { recursive: true, force: true }); }

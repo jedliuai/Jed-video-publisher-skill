@@ -113,7 +113,11 @@ export function evaluateObservation(observation) {
   }
   const missing = required.filter(name => gates[name]?.ok !== true);
   const actionBlocker = normalizedBlocker(observation.blocker);
-  const blocker = actionBlocker || (missing.length ? missingGateBlocker(observation, missing) : null);
+  const video = gates.video?.evidence;
+  const manualUploadHandoff = observation.manualUploadHandoff === true && !actionBlocker
+    && video?.uploading === true && !video.failed && !video.resumeDialog && !video.restoreBanner
+    && missing.includes("video") && missing.every(name => ["video","finalButton"].includes(name));
+  const blocker = manualUploadHandoff ? null : actionBlocker || (missing.length ? missingGateBlocker(observation, missing) : null);
   const ready = missing.length === 0 && blocker === null;
   return {
     schemaVersion: 1,
@@ -122,6 +126,7 @@ export function evaluateObservation(observation) {
     phase: observation.phase || "inspect",
     observedAt: observation.observedAt || new Date().toISOString(),
     ready,
+    manualUploadHandoff,
     required,
     missing,
     blocker,
@@ -132,6 +137,7 @@ export function evaluateObservation(observation) {
 
 export function classifyVerdict(verdict) {
   if (verdict.ready) return "ready";
+  if (verdict.manualUploadHandoff) return "uploading_manual";
   if (verdict.blocker?.code === BLOCKER.AUTH_REQUIRED || verdict.blocker?.code === BLOCKER.USER_CONTROL) return "blocked_user";
   if (verdict.blocker?.code === BLOCKER.INPUT_CHANNEL_BROKEN) return "blocked";
   if (verdict.blocker?.code === BLOCKER.FOREIGN_DRAFT) {
@@ -148,6 +154,7 @@ export function compactVerdict(verdict) {
     phase: verdict.phase,
     taskSpaceId: verdict.taskSpaceId,
     ready: verdict.ready,
+    manualUploadHandoff: verdict.manualUploadHandoff,
     missing: verdict.missing,
     blocker: verdict.blocker,
   };

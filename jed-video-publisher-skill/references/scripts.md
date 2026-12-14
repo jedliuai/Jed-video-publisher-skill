@@ -1,5 +1,8 @@
 # Production And Diagnostic Commands
 
+网页命令仅在本次进程设 VIDEO_PUBLISHER_HANDOFF_DURING_UPLOAD=1 时允许提前交接。指定 VIDEO_PUBLISHER_DOUYIN_AI=1 只用于本期确认的 AI 声明。 uploading_manual 表示只剩传输和最终人工操作，ready 仍为 false。未核实封面、声明等必要项目时不能提前交接。
+
+
 All paths below are relative to the Skill directory. Resolve the directory containing `SKILL.md` and use it as the working directory before running any command.
 
 ## Contents

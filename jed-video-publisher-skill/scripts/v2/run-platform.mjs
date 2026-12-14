@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { decodeEgoOutput } from "./lib/ego-output.mjs";
+import { decodeEgoOutput, isUserControl } from "./lib/ego-output.mjs";
 import { fileURLToPath } from "node:url";
 import {
   coverForPlatform,
@@ -94,7 +94,7 @@ if (!config.availablePlatforms.includes(platform)) {
   process.exit(2);
 }
 const standingOriginalityPolicy = config.declarations.originalityPolicy === "all_videos_original";
-if (phase === "mutate" && ["bilibili", "wechat_channels"].includes(platform) && !standingOriginalityPolicy && !originalRightsConfirmed) {
+if (["mutate","prefill"].includes(phase) && ["bilibili", "wechat_channels"].includes(platform) && !standingOriginalityPolicy && !originalRightsConfirmed) {
   console.error(`Originality confirmation is required before ${platform} mutation; set declarations.originalityPolicy=all_videos_original during onboarding, or add --confirm-original-rights after confirming this run.`);
   process.exit(2);
 }
@@ -112,6 +112,8 @@ const header = [
   `const platform = ${JSON.stringify(platform)};`,
   `const phase = ${JSON.stringify(phase)};`,
   `const separateBiliDraftCount = ${Number(process.env.VIDEO_PUBLISHER_SEPARATE_BILI_COUNT)||0};`,
+  `const earlyHandoff = ${process.env.VIDEO_PUBLISHER_HANDOFF_DURING_UPLOAD === "1" && !deferCover};`,
+  `const douyinDeclareAI = ${process.env.VIDEO_PUBLISHER_DOUYIN_AI === "1"};`,
   `const handoffGates = ${JSON.stringify(requiredGates(platform))};`,
   `const taskName = ${JSON.stringify(process.env.VIDEO_PUBLISHER_V2_TASK_NAME || `video publisher v2 ${platform} ${taskSuffix}`)};`,
   `const profileId = ${JSON.stringify(process.env.VIDEO_PUBLISHER_V2_PROFILE_ID || "")};`,
@@ -161,8 +163,8 @@ try {
   result = parseV2Result(combined, "Ego runner");
 } catch (error) {
   const detail = combined.trim().slice(-1600);
-  const userControl = /user (?:has|had) taken control|user took control|user is controlling|user controls|user now controls|browser permission prompt|用户.*控制|not assigned to an agent|task space.*inactive/i.test(detail);
-  if (execution.code === 0 && detail) {
+  const userControl = isUserControl(combined);
+  if (!userControl && execution.code === 0 && detail) {
     console.error(detail);
     throw error;
   }

@@ -44,7 +44,12 @@ if (brokenChannel) {
   for (const name of Object.keys(gates)) gates[name] = { ok: false, evidence: { reason: "mock input channel broken" } };
   gates.safety = { ok: false, evidence: { finalPublishClicked: false, guardArmed: false, blockedAttempts: 0 } };
 }
+const handoff = phase === 'prefill' && process.env.VIDEO_PUBLISHER_V2_MOCK_HANDOFF === '1';
+if(handoff) for(const name of requiredGates(platform)) {
+  if(!['safety','video','finalButton'].includes(name)) gates[name]={ok:true,evidence:{}};
+}
 const result = {
+  manualUploadHandoff: handoff,
   schemaVersion: 1,
   platform,
   phase,
