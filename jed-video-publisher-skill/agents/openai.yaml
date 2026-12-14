@@ -1,0 +1,7 @@
+interface:
+  display_name: "Jed-video-publisher-skill"
+  short_description: "核对本期成片与终版封面，按四个平台填好草稿，由本人亲自提交"
+  default_prompt: "使用 $jed-video-publisher-skill 先列出本期四平台分发清单，信息齐全后上传填好，最后由我亲自提交。"
+
+policy:
+  allow_implicit_invocation: true

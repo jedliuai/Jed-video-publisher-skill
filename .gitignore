@@ -1,0 +1,23 @@
+# Only publish code and documentation. Keep jobs, profiles, credentials and media local.
+*
+!/.gitignore
+!/LICENSE
+!/README.md
+!/jed-video-publisher-skill/
+!/jed-video-publisher-skill/LICENSE
+!/jed-video-publisher-skill/SKILL.md
+!/jed-video-publisher-skill/agents/
+!/jed-video-publisher-skill/agents/openai.yaml
+!/jed-video-publisher-skill/references/
+!/jed-video-publisher-skill/references/*.md
+!/jed-video-publisher-skill/scripts/
+!/jed-video-publisher-skill/scripts/**/
+!/jed-video-publisher-skill/scripts/**/*.mjs
+!/jed-video-publisher-skill/scripts/*.py
+!/jed-video-publisher-skill/scripts/run-safe-platforms.cmd
+!/jed-video-publisher-skill/scripts/run-safe-platforms.sh
+**/__pycache__/
+**/node_modules/
+**/.local-*/
+**/worklog/
+**/.env*
