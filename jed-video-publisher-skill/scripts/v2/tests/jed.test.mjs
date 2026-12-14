@@ -119,3 +119,28 @@ test('Bilibili never saves a foreign draft automatically',async()=>{
   vm.runInContext(src.slice(src.indexOf('async function quarantineBilibili'),src.indexOf('async function runPlatformPhase')),ctx);
   assert.equal((await ctx.quarantineBilibili()).blocker.requiresUser,true);
 });
+
+test('Douyin counts only real upload progress and bounds the wait',()=>{
+  const src=source('../platforms/douyin.mjs');
+  const ctx=vm.createContext({});
+  vm.runInContext(src.slice(src.indexOf('function douyinUploadedBytes'),src.indexOf('async function inspectDouyin')),ctx);
+  assert.equal(ctx.douyinUploadedBytes('已上传： 3.9MB/207.5MB 当前速度：125KB/s'),Math.round(3.9*1024**2));
+  assert.equal(ctx.douyinUploadedBytes('已上传: 1 GB / 2 GB'),1024**3);
+  assert.equal(ctx.douyinUploadedBytes('当前速度：125KB/s 50%'),null);
+  let minutes=0;
+  const w=ctx.douyinUploadWindow(()=>minutes*60000);
+  for(minutes=1;minutes<=35;minutes++) {
+    w.observe({uploading:true,uploadedBytes:minutes});
+    assert.ok(w.active());
+  }
+  minutes=49;
+  for(const uploadedBytes of [35,17,null]) w.observe({uploading:true,uploadedBytes});
+  w.observe({uploading:false,uploadedBytes:60});
+  assert.ok(w.active());
+  minutes=50;
+  assert.equal(w.active(),false);
+  minutes=0;
+  const bounded=ctx.douyinUploadWindow(()=>minutes*60000);
+  for(;minutes<=360;minutes++) bounded.observe({uploading:true,uploadedBytes:minutes});
+  assert.equal(bounded.active(),false);
+});

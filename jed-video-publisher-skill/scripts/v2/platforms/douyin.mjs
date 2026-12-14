@@ -7,6 +7,31 @@ const douyinCoverAssets = [
   { slot: 'landscape', ratio: '4:3', path: String(pkg.cover?.horizontal4x3Path || '') },
 ];
 
+// A slow connection is healthy while the platform reports new bytes.
+// A static counter, reset, ETA change or unrelated percentage buys no time.
+function douyinUploadedBytes(text) {
+  const m=/已上传\s*[:：]\s*(\d+(?:\.\d+)?)\s*([KMGT]?B)\s*\/\s*\d/i.exec(text || '');
+  return m ? Math.round(Number(m[1]) * 1024 ** ['B','KB','MB','GB','TB'].indexOf(m[2].toUpperCase())) : null;
+}
+
+function douyinUploadWindow(now=Date.now) {
+  const start=now();
+  let lastAdvance=start, highWater=0;
+  return {
+    observe(video) {
+      const bytes=video.uploadedBytes;
+      if(video.uploading && Number.isSafeInteger(bytes) && bytes>highWater) {
+        highWater=bytes;
+        lastAdvance=now();
+      }
+    },
+    active() {
+      const time=now();
+      return time-lastAdvance < 15*60*1000 && time-start < 6*60*60*1000;
+    }
+  };
+}
+
 async function inspectDouyin() {
   const state = await js(String.raw`((expectedTitle, expectedDescription, requestedTopics) => {
     const compact = value => String(value || '').replace(/\s+/g, ' ').trim()
@@ -80,7 +105,7 @@ async function inspectDouyin() {
     const dialogs=[...document.querySelectorAll('[role="dialog"],.semi-modal,[class*="modal-mask"],[class*="dialog-mask"]')]
       .map(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {text:compact(el.innerText||el.textContent||'').slice(0,500),cls:String(el.className||''),w:r.width,h:r.height,display:s.display,visibility:s.visibility,opacity:s.opacity}})
       .filter(item=>item.w>20&&item.h>20&&item.display!=='none'&&item.visibility!=='hidden'&&!/animate-hide|leave-active/.test(item.cls))
-    return {text:text.slice(0,2800),title,editorText,prose,selected,plainResidue,duplicates,unexpected,tokenCounts,uploadSucceeded,uploading,uploadFailed,loginRequired,resumeDialog,identityMatches,identityEmpty,knownMisroutedInput,syncOn,syncFound:Boolean(sync),syncRadiosFound:syncRadios.length>0,publishSettingsVisible,noSyncChecked,simultaneousChecked,topicControlReady,earlyMutationReady,titleInputReady:visible(titleInput),editorReady:visible(editor),settingsReady:syncRadios.length>0||publishSettingsVisible,coverUrls,dialogs}
+    return {text:text.slice(0,2800),uploadSize:text.match(/已上传\s*[:：]\s*\d+(?:\.\d+)?\s*[KMGT]?B\s*\/\s*\d+/i)?.[0],title,editorText,prose,selected,plainResidue,duplicates,unexpected,tokenCounts,uploadSucceeded,uploading,uploadFailed,loginRequired,resumeDialog,identityMatches,identityEmpty,knownMisroutedInput,syncOn,syncFound:Boolean(sync),syncRadiosFound:syncRadios.length>0,publishSettingsVisible,noSyncChecked,simultaneousChecked,topicControlReady,earlyMutationReady,titleInputReady:visible(titleInput),editorReady:visible(editor),settingsReady:syncRadios.length>0||publishSettingsVisible,coverUrls,dialogs}
   })(${JSON.stringify(douyinTitle)}, ${JSON.stringify(douyinDescription)}, ${JSON.stringify(douyinTopics)})`);
   const buttons = await inspectFinalButtons(/^发布$/);
   const finalButton = buttons.find(button=>button.buttonish) || buttons[0] || null;
@@ -95,7 +120,7 @@ async function inspectDouyin() {
     gates: {
       authenticated: state.loginRequired ? failedGate({loginRequired:true}) : okGate({url:PLATFORM_URLS.douyin}),
       draftIdentity: state.identityMatches ? okGate({empty:state.identityEmpty,title:state.title,recovery:state.knownMisroutedInput?'known_title_body_input_misroute':null}) : failedGate({foreign:true,title:state.title,editorText:state.editorText}),
-      video: state.uploadSucceeded && !state.uploading && !state.uploadFailed ? okGate({stable:true}) : failedGate({uploaded:state.uploadSucceeded,uploading:state.uploading,failed:state.uploadFailed,resumeDialog:state.resumeDialog}),
+      video: state.uploadSucceeded && !state.uploading && !state.uploadFailed ? okGate({stable:true}) : failedGate({uploaded:state.uploadSucceeded,uploadedBytes:douyinUploadedBytes(state.uploadSize),uploading:state.uploading,failed:state.uploadFailed,resumeDialog:state.resumeDialog}),
       title: state.title===douyinTitle ? okGate({expected:douyinTitle,actual:state.title}) : failedGate({expected:douyinTitle,actual:state.title}),
       description: state.prose===compactText(douyinDescription) ? okGate({expected:douyinDescription,actual:state.prose}) : failedGate({expected:douyinDescription,actual:state.prose,editorText:state.editorText}),
       tags: state.selected.length===douyinTopics.length&&!state.plainResidue.length&&!state.duplicates.length&&!state.unexpected.length ? okGate({requested:douyinTopics,selected:state.selected,tokenCounts:state.tokenCounts}) : failedGate({requested:douyinTopics,selected:state.selected,plainResidue:state.plainResidue,duplicates:state.duplicates,unexpected:state.unexpected,tokenCounts:state.tokenCounts,editorText:state.editorText}),
@@ -165,10 +190,12 @@ async function startDouyinUpload() {
 
 async function waitExistingDouyinUpload() {
   let stableSince=0;
-  for(let i=0;i<180;i+=1){
+  const windowState=douyinUploadWindow();
+  for(let i=0;windowState.active();i+=1){
     await wait(5);
     const current=await inspectDouyin();
     const video=current.gates.video.evidence||{};
+    windowState.observe(video);
     if(current.gates.video.ok){
       if(!stableSince)stableSince=Date.now();
       if(Date.now()-stableSince>=10000)return {...current,actions:{upload:{mode:'resume_existing'}}};
@@ -196,10 +223,12 @@ async function uploadDouyin() {
     let stableSince=0;
     let activityObserved=false;
     let current=before;
-    for(let i=0;i<180;i+=1){
+    const windowState=douyinUploadWindow();
+    for(let i=0;windowState.active();i+=1){
       await wait(5);
       current=await inspectDouyin();
       const video=current.gates.video.evidence||{};
+      windowState.observe(video);
       if(video.uploading||video.failed!==true)activityObserved=true;
       if(current.gates.video.ok){
         if(!stableSince)stableSince=Date.now();

@@ -12,7 +12,7 @@ Before opening Ego Lite, read MP4/M4V/MOV duration from its ISO BMFF `mvhd` meta
 
 Stop when the upload page asks about an unfinished draft. Leave the choice to its owner.
 
-Treat a visible `上传失败，重新上传` state as terminal evidence for the current upload attempt. Clear the file input, retry the same verified local asset once in the same run, and record the attempt count. Do not spend the whole processing timeout waiting after explicit failure. A second explicit failure is `PLATFORM_REJECTED_ASSET`; a progress state that simply stops advancing remains `UPLOAD_STALLED`.
+Treat a visible `上传失败，重新上传` state as terminal evidence for the current upload attempt. Clear the file input, retry the same verified local asset once in the same run, and record the attempt count. Do not spend the whole processing timeout waiting after explicit failure. An advancing uploaded-byte count renews the 15-minute idle timer, up to six hours per wait. On timeout, inspect the same task before doing anything else. Never reselect the file while the page is still uploading. A second explicit failure is `PLATFORM_REJECTED_ASSET`; a progress state that simply stops advancing remains `UPLOAD_STALLED`.
 
 For an empty or entity-free editor, clear through the maintained focused-editor sequence and verify it is empty before rebuilding content. Never rely on DOM value replacement. Once committed mention entities exist, the editor's framework selection may ignore both DOM-only selection and `Meta+A`; do not attempt a destructive whole-editor clear merely because the last topic failed.
 
