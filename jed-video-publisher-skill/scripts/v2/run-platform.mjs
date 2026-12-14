@@ -12,7 +12,8 @@ import {
   validateWechatChannelsPackage,
   validateYoutubePackage,
 } from "../lib/content-package.mjs";
-import { loadConfig } from "../lib/config.mjs";
+import { readAccounts, selectAccount } from "./lib/douyin-accounts.mjs";
+import { loadConfig, resolveConfigPath } from "../lib/config.mjs";
 import { inspectMediaFile, validateMediaForPlatform } from "../lib/media.mjs";
 import { assertJobLockOwner, registerJobLockMember } from "./lib/job-lock.mjs";
 import { PLATFORMS, requiredGates } from "./lib/model.mjs";
@@ -106,7 +107,22 @@ const deferCover = process.env.VIDEO_PUBLISHER_V2_DEFER_COVER === "1" && phase !
 const errors = [...validators[platform](pkg, { skipCoverFiles: deferCover }), ...validateMediaForPlatform(pkg, platform, media)];
 if (errors.length) throw new Error(`Package preflight failed for ${platform}: ${errors.join("; ")}`);
 
+const requestedBinding=JSON.parse(process.env.VIDEO_PUBLISHER_DOUYIN_BINDING || "null");
+const browserProfile=process.env.VIDEO_PUBLISHER_V2_PROFILE_ID || "";
+const bound=selectAccount(readAccounts(),[platform],requestedBinding?.alias,browserProfile);
+if(bound && (!browserProfile || (platform==="douyin" && bound.idHash!==requestedBinding?.idHash)))
+  throw new Error("抖音资料或账号绑定缺失、已变更，请从发布入口重新选择账号");
+function localWechatSettings() {
+  const source = path.join(path.dirname(resolveConfigPath()), 'wechat-settings.json');
+  if (!fs.existsSync(source)) return {};
+  const settings = JSON.parse(fs.readFileSync(source, 'utf8').replace(/^\uFEFF/, ''));
+  if (typeof settings?.nickname !== 'string' || !settings.nickname.trim() ||
+      (settings.hideLocation !== undefined && typeof settings.hideLocation !== 'boolean'))
+    throw new Error('请核对本机视频号昵称和位置设置');
+  return {nickname:settings.nickname.trim(), hideLocation:settings.hideLocation === true};
+}
 const header = [
+  `const wechatSettings = ${JSON.stringify(platform==='wechat_channels' ? localWechatSettings() : {})};`,
   'import fs from "node:fs";',
   'import path from "node:path";',
   `const platform = ${JSON.stringify(platform)};`,
@@ -116,6 +132,7 @@ const header = [
   `const douyinDeclareAI = ${process.env.VIDEO_PUBLISHER_DOUYIN_AI === "1"};`,
   `const handoffGates = ${JSON.stringify(requiredGates(platform))};`,
   `const taskName = ${JSON.stringify(process.env.VIDEO_PUBLISHER_V2_TASK_NAME || `video publisher v2 ${platform} ${taskSuffix}`)};`,
+  `const douyinBinding = ${JSON.stringify(platform==="douyin"?bound:null)};`,
   `const profileId = ${JSON.stringify(process.env.VIDEO_PUBLISHER_V2_PROFILE_ID || "")};`,
   `const taskSpaceRef = ${JSON.stringify(taskSpaceRef)};`,
   `const packagePath = ${JSON.stringify(packagePath)};`,
@@ -129,6 +146,7 @@ const header = [
 const fragments = [
   header,
   fs.readFileSync(path.join(DIR, "ego", "core.mjs"), "utf8"),
+  fs.readFileSync(path.join(DIR, "ego", "douyin-identity.mjs"), "utf8"),
   fs.readFileSync(path.join(DIR, "platforms", platformFiles[platform]), "utf8"),
   fs.readFileSync(path.join(DIR, "platforms", "dispatch.mjs"), "utf8"),
 ].join("\n\n");

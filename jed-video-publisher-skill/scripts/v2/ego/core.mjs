@@ -6,7 +6,7 @@ const PLATFORM_URLS = {
   youtube: 'https://studio.youtube.com/',
 };
 const PLATFORM_HOSTS = {
-  douyin: /creator\.douyin\.com/,
+  douyin: /^https:\/\/creator\.douyin\.com\/creator-micro\/content\/(?:upload|post)(?:[/?#]|$)/,
   bilibili: /member\.bilibili\.com/,
   wechat_channels: /channels\.weixin\.qq\.com/,
   youtube: /studio\.youtube\.com|accounts\.google\.com/,
@@ -45,19 +45,18 @@ async function resolveRequestedProfileId() {
     throw new Error(`Ego Lite runtime does not expose profiles() for requested profile: ${requested}`);
   }
   const available = await profiles();
-  const match = (available || []).find(item => item?.id === requested || item?.name === requested);
-  if (!match?.id) {
-    const names = (available || []).map(item => `${item?.id}(${item?.name})`).join(', ');
-    throw new Error(`Requested Ego Lite profile not found: ${requested}; available: ${names || 'none'}`);
-  }
-  return match.id;
+  const byId=(available||[]).filter(item=>item.id===requested);
+  const matches=byId.length || (typeof douyinBinding!=='undefined' && douyinBinding)
+    ? byId : (available||[]).filter(item=>item.name===requested);
+  if(matches.length!==1 || !matches[0].id) throw new Error('指定的 Ego 资料缺失或不唯一，请核对账号');
+  return matches[0].id;
 }
 
 async function openSpaceInProfile(targetName, resolvedProfileId) {
   if (!resolvedProfileId) return await useOrCreateTaskSpace(targetName);
   const created = await taskSpace(targetName, { profileId: resolvedProfileId });
   const space = await useOrCreateTaskSpace(created.spaceId);
-  if (space?.profileId && space.profileId !== resolvedProfileId) {
+  if (space?.profileId !== resolvedProfileId) {
     throw new Error(`Created Ego Lite task space ${created.spaceId} bound to wrong profile ${space.profileId}; expected ${resolvedProfileId}`);
   }
   return space;
@@ -75,29 +74,16 @@ async function selectTaskSpace() {
       && Boolean(taskName)
       && Boolean(activeTaskSpace?.name)
       && activeTaskSpace.name !== taskName;
-    const profileMismatch = Boolean(resolvedProfileId)
-      && Boolean(activeTaskSpace?.profileId)
-      && activeTaskSpace.profileId !== resolvedProfileId;
-    const identityMismatch = nameMismatch || profileMismatch;
-    if (identityMismatch) {
+    const profileMismatch = Boolean(resolvedProfileId) && activeTaskSpace?.profileId !== resolvedProfileId;
+    if(profileMismatch) throw new Error('原任务空间不属于指定资料，停止操作');
+    if (nameMismatch) {
       const conflictingTaskSpace = activeTaskSpace;
       if (resolvedProfileId) {
         activeTaskSpace = await openSpaceInProfile(taskName, resolvedProfileId);
       } else {
         activeTaskSpace = await useOrCreateTaskSpace(taskName);
       }
-      taskSpaceRecovery = profileMismatch
-        ? {
-          recreated: true,
-          reason: 'task_space_profile_mismatch',
-          previousTaskSpaceId: ref,
-          previousTaskSpaceName: conflictingTaskSpace.name,
-          previousProfileId: conflictingTaskSpace.profileId ?? null,
-          taskSpaceId: activeTaskSpace?.id ?? null,
-          taskSpaceName: activeTaskSpace?.name || taskName,
-          profileId: activeTaskSpace?.profileId ?? (resolvedProfileId || null),
-        }
-        : {
+      taskSpaceRecovery = {
           recreated: true,
           reason: 'task_space_identity_mismatch',
           previousTaskSpaceId: ref,
@@ -201,6 +187,10 @@ function checkpointReceipts(receipts) {
 
 async function preparePlatform() {
   const task = await selectTaskSpace();
+  if(platform==='douyin' && douyinBinding && ['inspect','upload_start','prefill','mutate','upload'].includes(phase)){
+    const checked=await checkDouyinIdentity(task,douyinBinding);
+    if(!checked.ok) return {task,selected:{ok:false,blocker:typedBlocker('AUTH_REQUIRED',checked.reason,{requiresUser:true})}};
+  }
   const selected = await selectPlatformTab();
   if (!selected.ok) return { task, selected };
   const guard = await armFinalPublishGuard();

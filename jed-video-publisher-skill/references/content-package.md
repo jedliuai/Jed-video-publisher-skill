@@ -68,6 +68,7 @@ bilibiliAllowedAutoTags：允许保留的平台自动标签；默认空数组
 
 ```text
 wechatTitle | wechatChannelsTitle：可选身份标题
+wechatDeclareAI：可选布尔值，只有 true 才选择「含AI生成内容」，省略或 false 时不修改现有标注。
 wechatDescription：必填完整描述，通常为标题、空行和普通 hashtag
 wechatTags：必填 hashtag 名称
 ```

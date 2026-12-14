@@ -24,7 +24,7 @@ const REQUIRED_GATES = Object.freeze({
     "original", "cover", "noBlockingDialog", "finalButton", "safety",
   ],
   wechat_channels: [
-    "authenticated", "draftIdentity", "video", "description", "shortTitle", "original",
+    "authenticated", "draftIdentity", "video", "description", "shortTitle", "original", "settings",
     "cover", "noBlockingDialog", "finalButton", "safety",
   ],
   youtube: [

@@ -2,6 +2,16 @@
 
 Before changing the WeChat Channels adapter, read `platform-common.md` and `ego-browser-workflow.md`.
 
+## 本机设置与标注
+
+可在 config.json 旁单独放 wechat-settings.json，只保存在本机。例如：
+
+```json
+{"nickname":"本人已核实的视频号昵称","hideLocation":true}
+```
+
+昵称按视频号助手的账号栏精确核对。位置设置开启时仅选「不显示位置」。省略位置选项时保留页面原值。未配置昵称时先让用户核对账号。只有本期内容包明确写入 wechatDeclareAI=true 才会选择「含AI生成内容」。选项冲突时停下，不能代用户改成「无需标注」。页面选择结果需在交接前再次读取。
+
 ## Contents
 
 - Wujie lifecycle
@@ -50,7 +60,8 @@ Require cover cards and the absence of all progress signals, including percentag
 
 1. 写入精确的视频号描述。
 2. 有 wechatShortTitle 时填入空框，保留已有人工输入。
-3. 不操作原创声明、封面、活动、定时发表和最终 `发表`。
+3. 开启提前交接时，核实账号、草稿和原创权限后填写标注、位置和原创声明。封面编辑按钮未就绪时每两秒检查一次，最长约 90 秒。之后仍不可编辑才等待平台完成处理。单独核验每张卡片的文件、预览和接受回执。
+4. 活动、定时发表和最终发表均留给用户。若只剩文件传输，允许以 uploading_manual 交接。
 
 由于视频号页面不提供可靠文件名，上传启动回执必须同时绑定包指纹和任务空间 id。只有描述已经精确匹配，或存在匹配的上传启动回执时，才允许预填。快速视频可能在预填进程启动前完成平台处理；此时仍可安全预填，但不得宣称写入发生在上传中。
 

@@ -140,7 +140,7 @@ export function readPackage(packagePath, { config: suppliedConfig } = {}) {
     "title", "description", "tags", "topics", "videoPath", "cover",
     "douyinTitle", "douyinDescription", "douyinTopics", "bilibiliTitle", "bilibiliDescription",
     "bilibiliTags", "bilibiliAllowedAutoTags", "wechatTitle", "wechatChannelsTitle", "wechatDescription",
-    "wechatTags", "wechatShortTitle", "youtubeTitle", "youtubeDescription", "youtubeTags", "youtubeAudience", "youtubeVisibility",
+    "wechatTags", "wechatShortTitle", "wechatDeclareAI", "youtubeTitle", "youtubeDescription", "youtubeTags", "youtubeAudience", "youtubeVisibility",
     "youtubeCategory", "youtubeLanguage", "youtubePlaylist", "youtubeLicense", "youtubePaidPromotion",
     "youtubeAlteredContent", "youtubeAllowEmbedding", "youtubeNotifySubscribers"
   ]);
@@ -316,6 +316,7 @@ export function validateWechatChannelsPackage(pkg, options = {}) {
   errors.push(...validateCoverPackage(pkg, "wechat_channels", options));
   if (!pkg.wechatDescription) errors.push("wechatDescription is required");
   if (pkg.wechatShortTitle && (codePointLength(pkg.wechatShortTitle)>16 || /[\r\n]/.test(pkg.wechatShortTitle))) errors.push("请核对视频号短标题，个人版使用单行、最多16字");
+  if (pkg.wechatDeclareAI !== undefined && typeof pkg.wechatDeclareAI !== "boolean") errors.push("wechatDeclareAI must be a boolean");
   if (!pkg.wechatTags.length) errors.push("wechatTags are required");
   return errors;
 }

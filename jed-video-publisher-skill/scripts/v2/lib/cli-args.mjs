@@ -19,6 +19,7 @@ const VALUE_FLAGS = new Set([
   "--cleanup-name",
   "--cleanup-prefix",
   "--operation",
+  "--douyin-account",
   "--profile",
   "--profile-id",
   "--await-cover",
@@ -50,6 +51,7 @@ export function parsePublisherArgs(argv, context) {
     spaceName: "",
     spaceSuffix: "",
     profileId: "",
+    douyinAccount: "",
     cleanupNames: [],
     cleanupPrefixes: [],
     packagePath: "",
@@ -84,6 +86,10 @@ export function parsePublisherArgs(argv, context) {
       else if (arg === "--space-prefix") options.spacePrefix = value;
       else if (arg === "--space-name") options.spaceName = value.trim();
       else if (arg === "--space-suffix") options.spaceSuffix = value.trim();
+      else if (arg === "--douyin-account") {
+        if(options.douyinAccount || !["main","second"].includes(value)) throw new UsageError("请只选择一个账号 main 或 second");
+        options.douyinAccount=value;
+      }
       else if (arg === "--profile" || arg === "--profile-id") options.profileId = value.trim();
       else if (arg === "--check-concurrency") options.checkConcurrency = positive(value, arg);
       else if (arg === "--upload-concurrency") options.uploadConcurrency = positive(value, arg);

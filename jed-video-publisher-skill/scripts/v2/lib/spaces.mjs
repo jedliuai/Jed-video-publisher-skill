@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { decodeEgoOutput } from "./ego-output.mjs";
 import { isJobLockActive } from "./job-lock.mjs";
 
-export const IN_PROGRESS_STATUSES = ["running", "inspecting", "paused_user", "blocked"];
+export const IN_PROGRESS_STATUSES = ["running", "inspecting", "paused_user", "blocked", "uploading_manual"];
 export const LEGACY_COLLECT_SPACE = "oil-collect-publish";
 
 export function collectJobSpaces(state, platforms) {

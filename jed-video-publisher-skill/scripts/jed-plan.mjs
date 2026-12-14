@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getImageDimensions, requiredCoverAspectsForPlatform } from './lib/content-package.mjs';
 import { inspectMediaFile } from './lib/media.mjs';
+import { readAccounts } from './v2/lib/douyin-accounts.mjs';
 import { loadConfig } from './lib/config.mjs';
 
 // Offline evidence only. Never creates a package, starts Ego, or chooses between versions.
@@ -21,6 +22,13 @@ const docs = isDir ? entries.filter(e=>e.isFile() && /^发布文案.*\.md$/i.tes
 const warnings = [];
 if (docs.length!==1) warnings.push(docs.length?'有多份文案，请按用户指定版本定位后再检查':'缺发布文案，核对成片和字幕后拟稿');
 const text = docs.length===1 && /\.md$/i.test(docs[0]) ? fs.readFileSync(path.join(dir,docs[0]),'utf8') : '';
+const accounts=targets.includes('douyin')?readAccounts():null;
+if(accounts) {
+  const options=['main','second'].filter(k=>accounts[k]?.nickname).map(k=>accounts[k].nickname);
+  const mention=options.filter(name=>text.includes(name)||dir.includes(name));
+  warnings.push('抖音可选账号 '+options.join('、')+'。'+(mention.length===1?'素材提及 '+mention[0]+'。':'')+
+    '仅作建议，未点名时先推荐再问。副号只发抖音。');
+}
 const patterns = {douyin:/抖音/,bilibili:/B\s*站|bilibili/i,wechat_channels:/视频号/,youtube:/YouTube/i};
 const header = text.split(/^##\s/m)[0];
 const mentions = header.split(/\r?\n/).filter(line=>/[^\x60]+\.(?:mp4|mov|m4v)\x60/i.test(line));

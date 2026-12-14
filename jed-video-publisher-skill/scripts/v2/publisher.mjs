@@ -13,6 +13,7 @@ import {
   validateWechatChannelsPackage,
   validateYoutubePackage,
 } from "../lib/content-package.mjs";
+import { bindRoute, routeMainSubset, verifyBinding } from "./lib/douyin-accounts.mjs";
 import { loadConfig } from "../lib/config.mjs";
 import { inspectMediaFile, validateMediaForPlatform } from "../lib/media.mjs";
 import { buildIdentity } from "./lib/identity.mjs";
@@ -91,6 +92,7 @@ function initialState(jobId, identity, args) {
     packagePath: args.packagePath,
     taskSuffix: args.taskSuffix,
     profileId: args.profileId || null,
+    accountBinding: args.accountBinding || null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     status: "new",
@@ -251,6 +253,7 @@ async function persistKeepSpace(store, state, args, closeCurrent) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  bindRoute(args);
   if (args.cleanupOnly) {
     let state = { jobId: args.jobId || "", platforms: {}, retiredSpaces: [] };
     let statePath = "";
@@ -307,6 +310,7 @@ async function main() {
   const jobId = args.jobId || (args.operation === "repost"
     ? `${defaultIdSeed.slice(0, 12)}-${uniqueSpaceSuffix()}`
     : defaultIdSeed.slice(0, 16));
+  routeMainSubset(args,jobId);
   const jobDir = path.join(args.stateRoot, jobId);
   const stateExisted = fs.existsSync(path.join(jobDir, "state.json"));
   if (args.operation === "replace-cover" && !stateExisted) throw new UsageError(`replace-cover job does not exist: ${jobId}`);
@@ -336,6 +340,11 @@ async function main() {
       : [identity.previousFingerprint, identity.legacyFingerprint, ...deferredAcceptedFingerprints],
   });
   const state = await store.initialize();
+  verifyBinding(state, args);
+  if(args.mainForResume && args.accountBinding && args.platforms.some(p=>!state.platforms[p]))
+    throw new UsageError("这不是原任务中的平台，请单独建立新任务。");
+  if (!args.inspectOnly && args.platforms.some(p=>state.platforms[p]?.status==="uploading_manual"))
+    throw new UsageError("页面已交给本人，请先只读复核原任务，不能再次选片。");
   if (args.operation !== "replace-cover") {
     if (deferredAcceptedFingerprints.includes(state.fingerprint) && state.fingerprint !== identity.fingerprint) {
       await applyResolvedCoverIdentity(store, state, identity, args, "deferred-cover-resume");
@@ -476,6 +485,7 @@ async function main() {
         VIDEO_PUBLISHER_V2_CHECKPOINT_PATH: store.receiptCheckpointPath(platform),
         VIDEO_PUBLISHER_V2_FINGERPRINT: invokedFingerprint,
         VIDEO_PUBLISHER_V2_TASK_NAME: item.taskSpaceName || "",
+        VIDEO_PUBLISHER_DOUYIN_BINDING: platform === "douyin" ? JSON.stringify(args.accountBinding || null) : "null",
         VIDEO_PUBLISHER_V2_PROFILE_ID: args.profileId || state.profileId || "",
         VIDEO_PUBLISHER_V2_VIDEO_RECEIPT: JSON.stringify(item.videoReceipt || null),
         VIDEO_PUBLISHER_V2_JOB_LOCK_DIR: jobDir,
@@ -830,6 +840,7 @@ function summary(state, platforms, statePath) {
     status: state.status,
     ready: platforms.every(platform => state.platforms[platform].verdict?.ready === true),
     statePath,
+    douyinAccount: state.accountBinding?.alias || null,
     scheduler: state.scheduler,
     platforms: Object.fromEntries(platforms.map(platform => {
       const item = state.platforms[platform];

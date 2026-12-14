@@ -57,6 +57,87 @@ async function probeWechatCoverEditor(asset) {
   `));
 }
 
+// Evaluate in the editor, including the Wujie shadow root. Select only exact,
+// visible controls from the current form. Never infer a negative AI declaration.
+async function wechatForm(action, policy) {
+  const visible = el => {
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 4 && r.height > 4 && s.display !== 'none' && s.visibility !== 'hidden';
+  };
+  const roots = [document, ...Array.from(document.querySelectorAll('*'), e => e.shadowRoot).filter(Boolean)];
+  const find = selector => roots.flatMap(r => [...r.querySelectorAll(selector)]).filter(visible);
+  const text = el => String(el?.innerText || '').trim();
+  const unique = selector => {
+    const candidates = find(selector);
+    return candidates.length === 1 ? candidates[0] : null;
+  };
+  const accounts = [...new Set(find('.account-info').map(text).filter(Boolean))];
+  const editor = location.origin === 'https://channels.weixin.qq.com' &&
+    /^\/platform\/post\/create\/?$/.test(location.pathname);
+  const matched = editor && (!policy.nickname || (accounts.length === 1 && accounts[0] === policy.nickname));
+  const controls = [
+    {key:'ai',enabled:policy.ai,display:'.mark-tag-select .select-display',
+      options:'.mark-tag-options .mark-tag-option',target:'含AI生成内容'},
+    {key:'hidden',enabled:policy.hideLocation,display:'.post-position-wrap .position-display-wrap',
+      options:'.location-filter-wrap .location-item',target:'不显示位置'}
+  ];
+  const result = {matched};
+  for (const field of controls) {
+    if (!field.enabled) continue;
+    const el = unique(field.display);
+    result[field.key] = text(el) === field.target;
+    if (action !== 'apply' || result[field.key]) continue;
+    if (!matched || !el || (field.key === 'ai' && text(el) !== '选择视频标注')) return result;
+    el.scrollIntoView({block:'center'});
+    el.click();
+    let options = [];
+    for (let n=0; n<12; n++) {
+      await new Promise(resolve => setTimeout(resolve,150));
+      options = find(field.options).filter(x => text(x) === field.target);
+      if (options.length) break;
+    }
+    if (options.length !== 1 || !el.isConnected) return result;
+    options[0].click();
+    for (let n=0; n<12; n++) {
+      await new Promise(resolve => setTimeout(resolve,150));
+      if (text(unique(field.display)) === field.target) {
+        result[field.key] = true;
+        break;
+      }
+    }
+    if (!result[field.key]) return result;
+  }
+  return result;
+}
+
+async function wechatFormStatus(action='read') {
+  const policy = {...wechatSettings, ai:pkg.wechatDeclareAI === true};
+  const expression='('+wechatForm.toString()+')('+JSON.stringify(action)+','+JSON.stringify(policy)+')';
+  const response=await cdp('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+  const status=response?.result?.value;
+  return {...status, ok:status?.matched === true && (!policy.ai || status.ai === true) &&
+    (!policy.hideLocation || status.hidden === true)};
+}
+
+function wechatDraftIdentity(uploaded, uploading, description, expected, trusted) {
+  if (description) return description === expected;
+  return !!trusted || (!uploaded && !uploading);
+}
+
+async function waitForWechatCovers(before) {
+  let state = before;
+  for (let i=0; i<45; i++) {
+    const g=state.gates;
+    if (!g.authenticated.ok || !g.draftIdentity.ok || !g.noBlockingDialog.ok || g.video.evidence?.failed)
+      return {...state,blocker:typedBlocker('STATE_AMBIGUOUS','视频号账号、当前稿件或页面状态已变化，暂停编辑',{requiresUser:true})};
+    if (g.cover.ok || g.cover.evidence?.editable) return state;
+    await wait(2);
+    await activateWechatLifecycle();
+    state=await inspectWechatChannels();
+  }
+  return {...state,blocker:typedBlocker('STATE_AMBIGUOUS','视频号封面仍未开放编辑，保留原上传进度',{retryable:true})};
+}
+
 async function inspectWechatChannels() {
   const uploadStartReceipt=expectedReceipts.uploadStart||null;
   const trustedVideoReceipt=Boolean(
@@ -75,7 +156,7 @@ async function inspectWechatChannels() {
     const initToast=/页面初始化中/.test(text);const coverCards=/封面预览/.test(text)&&/个人主页卡片|分享卡片/.test(text);const uploading=/上传中|正在上传|正在处理文件|处理中|生成中|剩余时间|上传进度|取消上传|(?:^|\s)\d{1,3}%(?:\s|$)/.test(text);const uploaded=coverCards&&!uploading;const failed=/上传失败|网络错误|文件格式不支持/.test(text);
     const loginRequired=location.pathname.includes('/login') || /登录视频号助手/.test(text) ||
       (/扫码登录|请登录|登录后|安全验证|验证码/.test(text)&&!/视频管理|发表动态/.test(text)) ||
-      (!text && !shortInput && !descEditors.length);const identityMatches=!uploaded||description===compact(expectedDescription)||trustedVideoReceipt;const identityAmbiguous=uploaded&&!description&&!trustedVideoReceipt;const identityForeign=uploaded&&!identityMatches&&!identityAmbiguous;
+      (!text && !shortInput && !descEditors.length);
     const originalInput=roots.flatMap(root=>[...root.querySelectorAll('.declare-original-checkbox input[type="checkbox"],.form-item.post-with-link input.ant-checkbox-input')]).find(visible);const originalEnabled=Boolean(originalInput?.checked||/checked|active/.test(String(originalInput?.closest('.ant-checkbox')?.className||'')));
     const coverImagesBySlot={vertical:roots.flatMap(root=>[...root.querySelectorAll('.vertical-cover-wrap img.vertical-img-size')]).filter(visible).map(el=>({url:el.currentSrc||el.src||'',width:el.naturalWidth,height:el.naturalHeight})),horizontal:roots.flatMap(root=>[...root.querySelectorAll('.horizon-cover-wrap img.horizon-img-size')]).filter(visible).map(el=>({url:el.currentSrc||el.src||'',width:el.naturalWidth,height:el.naturalHeight}))};
     const coverUrlsBySlot={vertical:coverImagesBySlot.vertical.map(el=>el.url).filter(Boolean),horizontal:coverImagesBySlot.horizontal.map(el=>el.url).filter(Boolean)};const coverUrls=[...new Set([...coverUrlsBySlot.vertical,...coverUrlsBySlot.horizontal])];
@@ -83,19 +164,26 @@ async function inspectWechatChannels() {
     const dialogs=roots.flatMap(root=>[...root.querySelectorAll('[role="dialog"],[class*="modal"],.weui-desktop-dialog__wrp,[class*="dialog-mask"]')]).map(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {text:compact(el.innerText||el.textContent||'').slice(0,500),cls:String(el.className||''),w:r.width,h:r.height,display:s.display,visibility:s.visibility,opacity:s.opacity}}).filter(item=>item.w>20&&item.h>20&&item.display!=='none'&&item.visibility!=='hidden'&&!/popover/i.test(item.cls)&&!(/leave-active/.test(item.cls)&&Number(item.opacity)===0));
     const videoInputs=roots.flatMap(root=>[...root.querySelectorAll('input[type=file]')]).filter(el=>/video/.test(el.accept||'')).map(el=>({accept:el.accept,files:el.files?.length||0}));
     const earlyMutation={ready:Boolean(visible(descEditors[0])&&visible(shortInput)),uploading,uploaded,controls:{description:visible(descEditors[0]),shortTitle:visible(shortInput)}};
-    return {text:text.slice(0,3000),description,shortTitle,initToast,uploaded,uploading,failed,loginRequired,identityMatches,identityAmbiguous,identityForeign,trustedVideoReceipt,originalEnabled,originalFound:Boolean(originalInput),coverUrls,coverUrlsBySlot,coverImagesBySlot,unifiedCover,dialogs,videoInputs,rootCount:roots.length,earlyMutation}
+    const editable=['.vertical-cover-wrap',...(unifiedCover?[]:['.horizon-cover-wrap'])]
+      .every(selector=>roots.flatMap(r=>[...r.querySelectorAll(selector+' .edit-btn')]).filter(visible).length===1);
+    return {text:text.slice(0,3000),description,shortTitle,initToast,uploaded,uploading,failed,loginRequired,editable,trustedVideoReceipt,originalEnabled,originalFound:Boolean(originalInput),coverUrls,coverUrlsBySlot,coverImagesBySlot,unifiedCover,dialogs,videoInputs,rootCount:roots.length,earlyMutation}
   })(${JSON.stringify(wechatDescription)}, ${JSON.stringify(trustedVideoReceipt)})`);
+  const form=await wechatFormStatus();
+  state.identityMatches=wechatDraftIdentity(state.uploaded,state.uploading,state.description,compactText(wechatDescription),trustedVideoReceipt);
+  state.identityAmbiguous=!state.identityMatches&&!state.description;
+  state.identityForeign=!state.identityMatches&&!state.identityAmbiguous;
   const buttons=await inspectFinalButtons(/^发表$/);const finalButton=buttons.find(button=>button.buttonish)||buttons[0]||null;const receipt=expectedReceipts.cover||null;
   const requiredCoverAssets=state.unifiedCover?wechatCoverAssets.filter(asset=>asset.slot==='vertical'):wechatCoverAssets;
   const customCoverOk=Boolean(wechatCustomCover&&receipt?.slots&&requiredCoverAssets.every(asset=>wechatCoverReceiptMatches(asset,receipt.slots[asset.slot],state.coverImagesBySlot[asset.slot])));const defaultCoverOk=!wechatCustomCover&&state.uploaded;
   return {gates:{
-    authenticated:state.loginRequired?failedGate({loginRequired:true}):okGate({url:PLATFORM_URLS.wechat_channels}),
+    settings:form.ok?okGate(form):failedGate(form),
+    authenticated:state.loginRequired||!form.matched?failedGate({loginRequired:state.loginRequired,accountMatched:form.matched}):okGate({url:PLATFORM_URLS.wechat_channels}),
     draftIdentity:state.identityMatches?okGate({description:state.description,trustedVideoReceipt:state.trustedVideoReceipt}):failedGate({foreign:state.identityForeign,ambiguous:state.identityAmbiguous,description:state.description,expected:wechatDescription}),
     video:state.uploaded&&!state.uploading&&!state.failed?okGate({stable:true,coverCards:true}):failedGate({uploaded:state.uploaded,uploading:state.uploading,failed:state.failed,initToast:state.initToast,videoInputs:state.videoInputs}),
     description:state.description===compactText(wechatDescription)?okGate({expected:wechatDescription,actual:state.description}):failedGate({expected:wechatDescription,actual:state.description}),
     shortTitle:!wechatShortTitle || state.shortTitle===wechatShortTitle ? okGate({actual:state.shortTitle}) : failedGate({expected:wechatShortTitle,actual:state.shortTitle}),
     original:state.originalEnabled?okGate({enabled:true}):failedGate({enabled:false,found:state.originalFound}),
-    cover:customCoverOk||defaultCoverOk?okGate({custom:wechatCustomCover,unified:state.unifiedCover,urls:state.coverUrls,urlsBySlot:state.coverUrlsBySlot,imagesBySlot:state.coverImagesBySlot,receipt}):failedGate({custom:wechatCustomCover,unified:state.unifiedCover,urls:state.coverUrls,urlsBySlot:state.coverUrlsBySlot,imagesBySlot:state.coverImagesBySlot,receipt,reason:wechatCustomCover&&!receipt?'custom cover receipt missing':'cover not verified'}),
+    cover:customCoverOk||defaultCoverOk?okGate({custom:wechatCustomCover,editable:state.editable,unified:state.unifiedCover,urls:state.coverUrls,urlsBySlot:state.coverUrlsBySlot,imagesBySlot:state.coverImagesBySlot,receipt}):failedGate({custom:wechatCustomCover,editable:state.editable,unified:state.unifiedCover,urls:state.coverUrls,urlsBySlot:state.coverUrlsBySlot,imagesBySlot:state.coverImagesBySlot,receipt,reason:wechatCustomCover&&!receipt?'custom cover receipt missing':'cover not verified'}),
     noBlockingDialog:state.dialogs.length===0?okGate({active:[]}):failedGate({active:state.dialogs}),
     finalButton:finalButton&&!finalButton.disabled?okGate(finalButton):failedGate({buttons}),
   },evidence:{pageSample:state.text,initToast:state.initToast,rootCount:state.rootCount,earlyMutation:state.earlyMutation}};
@@ -127,7 +215,6 @@ function createWechatUploadStartReceipt(mode){
 
 function completeWechatUploadStartObservation(current,mode,stage,receipt,fallbackDispatched=false){
   if(receipt)expectedReceipts.uploadStart=receipt;
-  current.gates.draftIdentity=okGate({trustedUploadAction:true,mode,uploadStartReceipt:Boolean(receipt)});
   const receipts=receipt?{uploadStart:receipt}:{};
   const actions={upload:{mode,stage,earlyMutationReady:true,fallbackDispatched}};
   if(receipt)actions.receiptCheckpoint=checkpointReceipts(receipts);
@@ -162,6 +249,7 @@ async function waitWechatEarlyMutationReady(mode,receipt,allowFallback=false){
 
 async function startWechatChannelsUpload(){
   const before=await inspectWechatChannels();
+  if(!before.gates.authenticated.ok)return {...before,blocker:typedBlocker('AUTH_REQUIRED','视频号登录或昵称不符',{requiresUser:true})};
   if(!before.gates.draftIdentity.ok){
     const ambiguous=before.gates.draftIdentity.evidence?.ambiguous===true;
     return {...before,blocker:typedBlocker(ambiguous?'STATE_AMBIGUOUS':'FOREIGN_DRAFT',ambiguous?'视频号存在描述为空且来源无法证明的已上传草稿':'视频号当前编辑器属于其他视频草稿',{evidence:before.gates.draftIdentity.evidence})};
@@ -177,6 +265,10 @@ async function startWechatChannelsUpload(){
   }
   let ready=await waitWechatSdkReady(30);
   if(!ready.ok){
+    const stale=await inspectWechatChannels();
+    if(!stale.gates.authenticated.ok || !stale.gates.draftIdentity.ok || stale.gates.video.ok ||
+       stale.gates.video.evidence?.uploading || stale.gates.draftIdentity.evidence?.description)
+      return {...stale,blocker:typedBlocker('STATE_AMBIGUOUS','视频号已有内容或账号变化，保留原页',{requiresUser:true})};
     await gotoAndWait(PLATFORM_URLS.wechat_channels,{timeout:45,settle:2});
     const guard=await armFinalPublishGuard();
     if(!guard.ok||!guard.armed){
@@ -189,6 +281,10 @@ async function startWechatChannelsUpload(){
     const after=await inspectWechatChannels();
     return {...after,blocker:typedBlocker('RISK_CONTROL','视频号 Wujie 上传 SDK 没有在激活页面生命周期后完成初始化',{retryable:true,evidence:ready.probe})};
   }
+  const check=await inspectWechatChannels();
+  if(!check.gates.authenticated.ok || !check.gates.draftIdentity.ok || check.gates.video.ok ||
+     check.gates.video.evidence?.uploading || !check.gates.noBlockingDialog.ok)
+    return {...check,blocker:typedBlocker('STATE_AMBIGUOUS','选片前页面或账号变化，已暂停',{requiresUser:true})};
   const injected=await injectWechatVideo();
   if(!injected.ok)return {...before,blocker:typedBlocker('UPLOAD_NOT_STARTED',injected.reason,{retryable:true})};
   const receipt=createWechatUploadStartReceipt('injected');
@@ -201,7 +297,6 @@ async function uploadWechatChannels(){
   const mode=started.actions?.upload?.mode||'already_ready';
   if(started.gates.video.ok)return {...started,actions:{...started.actions,upload:{mode}}};
   const current=await waitWechatUploadCompletion();
-  if(current.gates.video.ok)current.gates.draftIdentity=okGate({trustedUploadAction:true,mode});
   return {...current,actions:{upload:{mode}},receipts:started.receipts||{}};
 }
 
@@ -305,15 +400,19 @@ async function uploadWechatCover(asset){
 
 async function ensureWechatEarlyMetadata(before){
   const actions={};
+  if(!before.gates.authenticated.ok || !before.gates.draftIdentity.ok)
+    return {ok:false,current:before,actions,blocker:typedBlocker('STATE_AMBIGUOUS','账号或草稿不符',{requiresUser:true})};
   if(!before.gates.description.ok)actions.description=await setWechatDescription();
   if(actions.description&&!actions.description.ok){
     const current=await inspectWechatChannels();
     return {ok:false,actions,current,blocker:typedBlocker('ACTION_FAILED',actions.description.reason)};
   }
   let current=await inspectWechatChannels();
+  if(!current.gates.authenticated.ok || !current.gates.draftIdentity.ok)
+    return {ok:false,current,actions,blocker:typedBlocker('STATE_AMBIGUOUS','账号或草稿变化',{requiresUser:true})};
   if(!current.gates.shortTitle.ok)actions.shortTitle=await setWechatShortTitle();
   current=await inspectWechatChannels();
-  if(!current.gates.description.ok||!current.gates.shortTitle.ok){
+  if(!current.gates.authenticated.ok||!current.gates.draftIdentity.ok||!current.gates.description.ok||!current.gates.shortTitle.ok){
     return {ok:false,actions,current,blocker:typedBlocker('ACTION_FAILED','视频号描述或短标题没有持久化',{evidence:{description:current.gates.description.evidence,shortTitle:current.gates.shortTitle.evidence}})};
   }
   return {ok:true,actions,current};
@@ -336,6 +435,68 @@ async function prefillWechatChannels(){
   return {...metadata.current,actions:{...metadata.actions,prefill:{completedDuringUpload:uploading}}};
 }
 
-async function mutateWechatChannels(early=null){let before=early||await inspectWechatChannels();if(!before.gates.draftIdentity.ok)return {...before,blocker:typedBlocker(before.gates.draftIdentity.evidence?.ambiguous?'STATE_AMBIGUOUS':'FOREIGN_DRAFT','视频号无法证明当前已上传草稿属于本任务',{evidence:before.gates.draftIdentity.evidence})};if(!early&&!before.gates.video.ok)return {...before,blocker:typedBlocker('STATE_AMBIGUOUS','视频号没有可修复的已上传视频')};const actions={};if(!before.gates.noBlockingDialog.ok&&before.gates.noBlockingDialog.evidence?.active?.some(item=>/编辑个人主页卡片|编辑分享卡片|编辑封面|裁剪封面图/.test(item.text||''))){actions.coverRecovery=await dismissWechatCoverEditor();if(!actions.coverRecovery.ok)return {...(await inspectWechatChannels()),blocker:typedBlocker('STATE_AMBIGUOUS',actions.coverRecovery.reason,{retryable:true,evidence:actions.coverRecovery})};before=await inspectWechatChannels()}if(!before.gates.noBlockingDialog.ok)return {...before,blocker:typedBlocker('STATE_AMBIGUOUS','视频号存在未识别的阻塞弹窗',{retryable:true,evidence:before.gates.noBlockingDialog.evidence})};const metadata=await ensureWechatEarlyMetadata(before);Object.assign(actions,metadata.actions);if(!metadata.ok)return {...metadata.current,actions,blocker:metadata.blocker};before=metadata.current;actions.original=await ensureWechatOriginal();if(!actions.original.ok)return {...(await inspectWechatChannels()),blocker:typedBlocker('ACTION_FAILED',actions.original.reason||'视频号原创声明没有完成',{evidence:actions.original})};const receipts={};if(wechatCustomCover){receipts.cover={slots:{...(expectedReceipts.cover?.slots||{})}};const coverAssets=before.gates.cover.evidence?.unified?wechatCoverAssets.filter(asset=>asset.slot==='vertical'):wechatCoverAssets;for(const asset of coverAssets){const current=await inspectWechatChannels();if(wechatCoverReceiptMatches(asset,receipts.cover.slots[asset.slot],current.gates.cover.evidence?.imagesBySlot?.[asset.slot]))continue;const uploaded=await uploadWechatCover(asset);(actions.covers||=[]).push({asset,...uploaded});if(!uploaded.ok)return {...(await inspectWechatChannels()),blocker:typedBlocker('PLATFORM_REJECTED_ASSET',uploaded.reason,{retryable:true,evidence:uploaded})};receipts.cover.slots[asset.slot]=uploaded.receipt;actions.receiptCheckpoint=checkpointReceipts({...expectedReceipts,...receipts})}expectedReceipts.cover=receipts.cover}actions.receiptCheckpoint=checkpointReceipts({...expectedReceipts,...receipts});const after=await inspectWechatChannels();return {...after,actions,receipts}}
+async function mutateWechatChannels(early=null) {
+  let before=early || await inspectWechatChannels();
+  if (!before.gates.authenticated.ok || !before.gates.draftIdentity.ok)
+    return {...before,blocker:typedBlocker('STATE_AMBIGUOUS','未能确认视频号或当前稿件',{requiresUser:true})};
+  if (!early && !before.gates.video.ok)
+    return {...before,blocker:typedBlocker('STATE_AMBIGUOUS','视频号没有可修复的已上传视频')};
+  const actions={}, receipts={};
+  const dialogs=before.gates.noBlockingDialog;
+  if (!dialogs.ok && dialogs.evidence?.active?.some(item=>/编辑个人主页卡片|编辑分享卡片|编辑封面|裁剪封面图/.test(item.text||''))) {
+    actions.coverRecovery=await dismissWechatCoverEditor();
+    if (!actions.coverRecovery.ok)
+      return {...(await inspectWechatChannels()),blocker:typedBlocker('STATE_AMBIGUOUS',actions.coverRecovery.reason,{retryable:true})};
+    before=await inspectWechatChannels();
+  }
+  if (!before.gates.noBlockingDialog.ok || !before.gates.authenticated.ok || !before.gates.draftIdentity.ok)
+    return {...before,blocker:typedBlocker('STATE_AMBIGUOUS','视频号编辑状态异常，请检查页面',{requiresUser:true})};
+  const metadata=await ensureWechatEarlyMetadata(before);
+  Object.assign(actions,metadata.actions);
+  if (!metadata.ok) return {...metadata.current,actions,blocker:metadata.blocker};
+  before=metadata.current;
+  if (!before.gates.settings.ok) {
+    actions.settings=await wechatFormStatus('apply');
+    before=await inspectWechatChannels();
+    if (!actions.settings.ok || !before.gates.settings.ok || !before.gates.noBlockingDialog.ok)
+      return {...before,actions,blocker:typedBlocker('STATE_AMBIGUOUS','请核对视频标注和位置，保留已有选择',{requiresUser:true})};
+  }
+  if (!before.gates.original.ok) {
+    actions.original=await ensureWechatOriginal();
+    if (!actions.original.ok)
+      return {...(await inspectWechatChannels()),blocker:typedBlocker('ACTION_FAILED',actions.original.reason||'视频号原创声明没有完成',{evidence:actions.original})};
+  }
+  if (wechatCustomCover) {
+    const ready=await waitForWechatCovers(await inspectWechatChannels());
+    if (ready.blocker) return {...ready,actions};
+    receipts.cover={slots:{...(expectedReceipts.cover?.slots||{})}};
+    const assets=ready.gates.cover.evidence?.unified ? wechatCoverAssets.filter(a=>a.slot==='vertical') : wechatCoverAssets;
+    for (const asset of assets) {
+      const current=await inspectWechatChannels();
+      if (!current.gates.authenticated.ok || !current.gates.draftIdentity.ok || !current.gates.noBlockingDialog.ok)
+        return {...current,blocker:typedBlocker('STATE_AMBIGUOUS','视频号编辑状态变化，暂停更换封面',{requiresUser:true})};
+      if (wechatCoverReceiptMatches(asset,receipts.cover.slots[asset.slot],current.gates.cover.evidence?.imagesBySlot?.[asset.slot])) continue;
+      const uploaded=await uploadWechatCover(asset);
+      (actions.covers||=[]).push({asset,...uploaded});
+      if (!uploaded.ok)
+        return {...(await inspectWechatChannels()),blocker:typedBlocker('PLATFORM_REJECTED_ASSET',uploaded.reason,{retryable:true,evidence:uploaded})};
+      receipts.cover.slots[asset.slot]=uploaded.receipt;
+      expectedReceipts.cover=receipts.cover;
+      actions.receiptCheckpoint=checkpointReceipts({...expectedReceipts,...receipts});
+    }
+  }
+  actions.receiptCheckpoint=checkpointReceipts({...expectedReceipts,...receipts});
+  const after=await inspectWechatChannels();
+  return {...after,actions,receipts};
+}
 
-async function runPlatformPhase(){if(phase==='inspect'||phase==='verify')return await inspectWechatChannels();if(phase==='upload_start')return await startWechatChannelsUpload();if(phase==='prefill')return await prefillWechatChannels();if(phase==='upload')return await uploadWechatChannels();if(phase==='mutate')return await mutateWechatChannels();return {...(await inspectWechatChannels()),blocker:typedBlocker('ACTION_FAILED',`unsupported WeChat phase: ${phase}`)}}
+async function runPlatformPhase(){
+  if(phase==='inspect'||phase==='verify') {
+    const current=await inspectWechatChannels();
+    if(!current.gates.authenticated.ok && !current.gates.authenticated.evidence?.loginRequired)
+      return {...current,blocker:typedBlocker('AUTH_REQUIRED','未核实视频号昵称或发表页，请检查当前登录账号',{requiresUser:true})};
+    if(!current.gates.draftIdentity.ok)
+      return {...current,blocker:typedBlocker('FOREIGN_DRAFT','无法确认这条视频号稿件，保留原稿',{requiresUser:true})};
+    return current;
+  }
+  if(phase==='upload_start')return await startWechatChannelsUpload();if(phase==='prefill')return await prefillWechatChannels();if(phase==='upload')return await uploadWechatChannels();if(phase==='mutate')return await mutateWechatChannels();return {...(await inspectWechatChannels()),blocker:typedBlocker('ACTION_FAILED',`unsupported WeChat phase: ${phase}`)}}

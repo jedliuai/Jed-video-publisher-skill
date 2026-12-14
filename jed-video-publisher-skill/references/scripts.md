@@ -78,6 +78,7 @@ Options:
 --platform <name>          (repeatable)
 --platforms a,b,c
 --task-suffix <name>
+--douyin-account <main|second>  本机启用双账号后，含抖音的任务必须指定。second 只允许抖音。
 --operation <auto|create|resume|inspect|replace-cover|repost>
 --inspect-only
 --replace-cover            replace covers on an existing READY draft; requires --job-id
